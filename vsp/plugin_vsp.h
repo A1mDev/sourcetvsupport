@@ -4,6 +4,7 @@
 // VSP Interface
 #include <iserverplugin.h>
 #include "../extension/smsdk_config.h"
+#include "gamedata.h"
 
 class VSPPlugin :
 	public IServerPluginCallbacks
@@ -104,6 +105,10 @@ public: // IServerPluginCallbacks
 	void OnQueryCvarValueFinished(QueryCvarCookie_t iCookie, edict_t* pPlayerEntity, EQueryCvarValueStatus eStatus, const char* pCvarName, const char* pCvarValue) override
 	{
 	}
+
+public:
+	void AllowSourceTVCvars();
+
 };
 
 #endif

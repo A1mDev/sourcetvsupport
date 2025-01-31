@@ -49,12 +49,6 @@
 				"linux"		"@_Z31DataTable_WriteSendTablesBufferP11ServerClassP8bf_write"
 			}
 
-			"OpenSocketInternal"
-			{
-				"library"	"engine"
-				"linux"		"@_ZL18OpenSocketInternaliiiPKcib.constprop.117"
-			}
-			
 			"CBaseServer::IsExclusiveToLobbyConnections"
 			{
 				"library"	"engine"
@@ -126,7 +120,16 @@
 				// 53 56 57 8B 7C 24 10 57 E8 ? ? ? ? 8B 74 24 18
 				"windows"	"\x53\x56\x57\x8B\x7C\x24\x10\x57\xE8\x2A\x2A\x2A\x2A\x8B\x74\x24\x18"
 			}
-			
+
+			"OpenSocketInternal"
+			{
+				"library"	"engine"
+				"windows"	"\x83\xEC\x30\x53\x55\x56\x57\x33\xFF"
+				// Can be found with line "WARNING: NET_OpenSockets: %s port %i already open.\n"
+				// 83 EC 30 53 55 56 57 33 FF
+				"linux"		"@_ZL18OpenSocketInternaliiiPKcib.constprop.115"
+			}
+
 			"CBaseServer::IsExclusiveToLobbyConnections"
 			{
 				"library"	"engine"
@@ -213,7 +216,16 @@
 				// 55 8B EC 53 8B 5D 08 56 57 53 E8 ? ? ? ? 8B 75 0C
 				"windows"	"\x55\x8B\xEC\x53\x8B\x5D\x08\x56\x57\x53\xE8\x2A\x2A\x2A\x2A\x8B\x75\x0C"
 			}
-			
+
+			"OpenSocketInternal"
+			{
+				"library"	"engine"
+				"windows"	"\x55\x8B\xEC\x83\xEC\x34\x53\x56\x57\x33\xFF"
+				// Can be found with line "WARNING: NET_OpenSockets: %s port %i already open.\n"
+				// 55 8B EC 83 EC 34 53 56 57 33 FF
+				"linux"		"@_ZL18OpenSocketInternaliiiPKcib.constprop.102"
+			}
+
 			"CBaseServer::IsExclusiveToLobbyConnections"
 			{
 				"library"	"engine"

@@ -32,7 +32,7 @@ def CopyFiles(src, dest, files):
 CopyFiles('extra', 'addons',
   [
     'sourcetvsupport_vsp_l4d.vdf',
-    'sourcetvsupport_vsp_l4d2.vdf',
+    'sourcetvsupport_vsp_l4d2_fixes.vdf',
   ]
 )
 

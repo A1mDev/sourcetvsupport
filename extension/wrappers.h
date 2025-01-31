@@ -11,6 +11,7 @@
 #include <iclient.h>
 #include <igameevents.h>
 #include <networkstringtabledefs.h>
+#include "sdk/engine/vgui_baseui_interface.h"
 
 extern IServerGameEnts* gameents;
 extern IPlayerInfoManager* playerinfomanager;
@@ -96,10 +97,15 @@ HSteamUser InvokeGetHSteamUser()
 }
 #endif
 
-void InvokeOpenSocketInternal(int nModule, int nSetPort, int nDefaultPort, const char* pName, bool bTryAny)
+void InvokeOpenSocketInternal(int nModule, int nSetPort, int nDefaultPort, const char* pName, int nProtocol, bool bTryAny)
 {
+#ifdef _WIN32
+	void OpenSocketInternal(int nModule, int nSetPort, int nDefaultPort, const char* pName, int nProtocol, bool bTryAny);
+	return reinterpret_cast<decltype(OpenSocketInternal)*>(pfn_OpenSocketInternal)(nModule, nSetPort, nDefaultPort, pName, nProtocol, bTryAny);
+#else
 	void OpenSocketInternal(int nModule, int nSetPort, int nDefaultPort, const char* pName, bool bTryAny);
 	return reinterpret_cast<decltype(OpenSocketInternal)*>(pfn_OpenSocketInternal)(nModule, nSetPort, nDefaultPort, pName, bTryAny);
+#endif
 }
 
 class CBaseClient :

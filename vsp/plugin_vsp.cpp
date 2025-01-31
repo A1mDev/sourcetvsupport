@@ -1,5 +1,11 @@
 #include "plugin_vsp.h"
 #include <icvar.h>
+#include "includes/CDetour/detours.h"
+#include "includes/MemoryUtils/MemoryUtils.h"
+#include "gamedata.h"
+#include "fixes/fixes.h"
+
+CRelayFix g_RelayFix;
 
 EXPOSE_SINGLE_INTERFACE(VSPPlugin, IServerPluginCallbacks, INTERFACEVERSION_ISERVERPLUGINCALLBACKS);
 
@@ -11,7 +17,18 @@ bool VSPPlugin::Load(CreateInterfaceFn interfaceFactory, CreateInterfaceFn gameS
 
 		return false;
 	}
+	
+	AllowSourceTVCvars();
 
+	if (!g_RelayFix.CreateDetour(ENGINE_NAME)) {
+		return false;
+	}
+
+	return true;
+}
+
+void VSPPlugin::AllowSourceTVCvars()
+{
 	static const char* const cvars[] = {
 		"tv_enable",
 		"tv_maxclients",
@@ -58,6 +75,4 @@ bool VSPPlugin::Load(CreateInterfaceFn interfaceFactory, CreateInterfaceFn gameS
 	}
 
 	printf(PLUGIN_LOG_PREFIX "SourceTV related convars (%u out of %u) were successfully exposed. Unloading...\n", handled, NELEMS(cvars));
-
-	return false;
 }

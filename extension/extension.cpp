@@ -3,12 +3,32 @@
 
 #include "sdk/public/engine/inetsupport.h"
 #include "sdk/engine/networkstringtable.h"
+#include "sdk/engine/baseserver.h"
 
 #include <vector>
 #include <am-string.h>
 #include <checksum_crc.h>
 #include <extensions/IBinTools.h>
 #include <extensions/ISDKTools.h>
+#include "utlvector.h"
+
+#define TV_RELAYTEST 0
+
+#if TV_RELAYTEST
+#if  defined _WIN32
+#include <ws2def.h> // IPPROTO_UDP
+#else
+#include <linux/in.h> // IPPROTO_UDP (linux)
+#endif
+#endif
+
+typedef struct
+{
+	int			nPort;		// UDP/TCP use same port number
+	bool		bListening;	// true if TCP port is listening
+	int			hUDP;		// handle to UDP socket from socket()
+	int			hTCP;		// handle to TCP socket from socket()
+} netsocket_t;
 
 // Interfaces
 INetworkStringTableContainer* networkStringTableContainerServer = NULL;
@@ -18,7 +38,8 @@ IPlayerInfoManager* playerinfomanager = NULL;
 IServerGameEnts* gameents = NULL;
 IBinTools* bintools = NULL;
 ISDKTools* sdktools = NULL;
-
+IEngineVGuiInternal* g_pEngineVGui = NULL;
+void *net_sockets;
 CGlobalVars* gpGlobals = NULL;
 
 IServer* g_pGameIServer = NULL;
@@ -58,6 +79,7 @@ int shookid_CHLTVDemoRecorder_RecordStringTables = 0;
 int shookid_CHLTVDemoRecorder_RecordServerClasses = 0;
 int shookid_SteamGameServer_LogOff = 0;
 int shookid_CServerGameEnts_CheckTransmit = 0;
+int shookid_IEngineVGuiInternal_SetProgressLevelName = 0;
 
 void* pfn_DataTable_WriteSendTablesBuffer = NULL;
 void* pfn_SteamGameServer_GetHSteamPipe = NULL;
@@ -67,6 +89,8 @@ void* pfn_SteamInternal_GameServer_Init = NULL;
 void* pfn_OpenSocketInternal = NULL;
 
 CDetour* detour_SteamInternal_GameServer_Init = NULL;
+CDetour* detour_SendProxy_SendLocalDataTable = NULL;
+void Cvar_SourceTVSendLocalTables_Changed(IConVar* pVar, const char* pOldValue, float flOldValue);
 
 // SourceHook
 SH_DECL_HOOK1_void(IHLTVDirector, SetHLTVServer, SH_NOATTRIB, 0, IHLTVServer*);
@@ -82,6 +106,8 @@ SH_DECL_HOOK0_void(ISteamGameServer, LogOff, SH_NOATTRIB, 0);
 SH_DECL_HOOK3_void(IServerGameEnts, CheckTransmit, SH_NOATTRIB, 0, CCheckTransmitInfo*, const unsigned short*, int);
 SH_DECL_MANUALHOOK10(CHLTVServer_ConnectClient, 0, 0, 0, IClient*, netadr_t&, int, int, int, const char*,
 	const char*, const char*, int, CUtlVector<NetMessageCvar_t>&, bool);
+
+SH_DECL_HOOK1_void(IEngineVGuiInternal, SetProgressLevelName, SH_NOATTRIB, 0, const char*);
 
 // Detours
 #include <CDetour/detours.h>
@@ -203,6 +229,37 @@ DETOUR_DECL_MEMBER0(Handler_CFrameSnapshotManager_LevelChanged, void)
 }
 //
 
+#ifdef _WIN32
+DETOUR_DECL_STATIC6(Handler_OpenSocketInternal, void, int, nModule, int, nSetPort, \
+	int, nDefaultPort, const char*, pName, int, nProtocol, bool, bTryAny)
+#else
+DETOUR_DECL_STATIC5(Handler_OpenSocketInternal, void, int, nModule, int, nSetPort, \
+	int, nDefaultPort, const char*, pName, bool, bTryAny)
+#endif
+{
+	Msg("[Handler_OpenSocketInternal] nModule: %d, nSetPort: %d, nDefaultPort: %d, pName: %s, bTryAny: %d""\n", \
+			nModule, nSetPort, nDefaultPort, pName, bTryAny);
+	
+	CUtlVector<netsocket_t> &NetSockets = *reinterpret_cast<CUtlVector<netsocket_t>*>(net_sockets);
+
+	if (net_sockets == NULL) {
+		Msg("[Handler_OpenSocketInternal] net_sockets NULL""\n");
+		return;
+	}
+
+	if (!NetSockets[nModule].nPort) {
+		Msg("[Handler_OpenSocketInternal] net_sockets[nModule].nPort false!);""\n");
+		return;
+	}
+
+#ifdef _WIN32
+	DETOUR_STATIC_CALL(Handler_OpenSocketInternal)(nModule, nSetPort, nDefaultPort, pName, nProtocol, bTryAny);
+#else
+	DETOUR_STATIC_CALL(Handler_OpenSocketInternal)(nModule, nSetPort, nDefaultPort, pName, bTryAny);
+#endif
+}
+
+
 // SMExtension
 void SMExtension::Load()
 {
@@ -253,10 +310,32 @@ void SMExtension::Load()
 
 	OnSetHLTVServer(hltvdirector->GetHLTVServer());
 	OnGameServer_Init();
+	
+#if TV_RELAYTEST
+	detour_OpenSocketInternal = DETOUR_CREATE_STATIC(Handler_OpenSocketInternal, pfn_OpenSocketInternal);
+	if (detour_OpenSocketInternal == NULL) {
+		Msg("Unable to create a detour for OpenSocketInternal""\n");
+		return;
+	}
 
-#ifdef TV_RELAYTEST
+	detour_OpenSocketInternal->EnableDetour();
+	Msg("detour_OpenSocketInternal: %x, fn: %x!!!""\n", detour_OpenSocketInternal, pfn_OpenSocketInternal);
+
+	SH_REMOVE_HOOK_ID(shookid_IEngineVGuiInternal_SetProgressLevelName);
+	shookid_IEngineVGuiInternal_SetProgressLevelName = 0;
+
+	// Xbox 360 uses VDP protocol to combine encrypted game data with clear voice data
+	//const int nProtocol = IsX360() ? IPPROTO_VDP : IPPROTO_UDP;
+	
 	static ConVarRef clientport("clientport");
-	InvokeOpenSocketInternal(NS_CLIENT, clientport.GetInt(), PORT_SERVER, "client", true);
+	static ConVarRef hostport("hostport");
+
+	InvokeOpenSocketInternal(NS_CLIENT, clientport.GetInt(), PORT_CLIENT, "client", IPPROTO_UDP, true);
+	InvokeOpenSocketInternal(NS_SERVER, hostport.GetInt(), PORT_SERVER, "server", IPPROTO_UDP, false);
+
+	if (g_pGameIServer->IsDedicated()) {
+		shookid_IEngineVGuiInternal_SetProgressLevelName = SH_ADD_HOOK(IEngineVGuiInternal, SetProgressLevelName, g_pEngineVGui, SH_MEMBER(this, &SMExtension::Handler_IEngineVGuiInternal_SetProgressLevelName), false);
+	}
 #endif
 
 	// Let plugins know when it's safe to use SourceTV features
@@ -265,6 +344,11 @@ void SMExtension::Load()
 
 void SMExtension::Unload()
 {
+	if (detour_OpenSocketInternal != NULL) {
+		detour_OpenSocketInternal->Destroy();
+		detour_OpenSocketInternal = NULL;
+	}
+
 	if (CBaseServer::vcall_GetChallengeNr != NULL) {
 		CBaseServer::vcall_GetChallengeNr->Destroy();
 		CBaseServer::vcall_GetChallengeNr = NULL;
@@ -284,7 +368,7 @@ void SMExtension::Unload()
 		CHLTVServer::detour_AddNewFrame->Destroy();
 		CHLTVServer::detour_AddNewFrame = NULL;
 	}
-
+	
 	if (CBaseClient::detour_SendFullConnectEvent != NULL) {
 		CBaseClient::detour_SendFullConnectEvent->Destroy();
 		CBaseClient::detour_SendFullConnectEvent = NULL;
@@ -316,6 +400,28 @@ void SMExtension::Unload()
 
 bool SMExtension::SetupFromGameConfig(IGameConfig* gc, char* error, int maxlength)
 {
+	static const struct {
+		const char* key;
+		void*& address;
+	} s_addresses[] = {
+		{ "SendProxy_SendLocalDataTable", pfn_SendProxy_SendLocalDataTable }, // Unable to create unique signature for game left4dead and platform windows
+		{ "net_sockets", net_sockets }
+	};
+
+	for (auto&& el : s_addresses) {
+		if (!gc->GetAddress(el.key, &el.address)) {
+			ke::SafeSprintf(error, maxlength, "Failed to get address of function \"%s\" from game config (file: \"" GAMEDATA_FILE ".txt\")", el.key);
+
+			return false;
+		}
+
+		if (el.address == NULL) {
+			ke::SafeSprintf(error, maxlength, "Unable to resolve address \"%s\" (game config file: \"" GAMEDATA_FILE ".txt\")", el.key);
+
+			return false;
+		}
+	}
+
 	static const struct {
 		const char* key;
 		int& offset;
@@ -358,7 +464,7 @@ bool SMExtension::SetupFromGameConfig(IGameConfig* gc, char* error, int maxlengt
 #if SOURCE_ENGINE == SE_LEFT4DEAD2
 		{ "CBaseClient::SendFullConnectEvent", CBaseClient::pfn_SendFullConnectEvent },
 #endif
-#ifdef TV_RELAYTEST
+#if TV_RELAYTEST
 		{ "OpenSocketInternal", pfn_OpenSocketInternal },
 #endif
 	};
@@ -568,6 +674,12 @@ void SMExtension::OnSetHLTVServer(IHLTVServer* pIHLTVServer)
 	// client doesn't allow stringTableCRC to be empty
 	// CHLTVServer instance must copy property stringTableCRC from CGameServer instance
 	pServer->stringTableCRC() = CBaseServer::FromIServer(g_pGameIServer)->stringTableCRC();
+}
+
+void SMExtension::Handler_IEngineVGuiInternal_SetProgressLevelName(const char* levelName)
+{
+	Msg("Handler_IEngineVGuiInternal_SetProgressLevelName: %s skip""\n", levelName);
+	RETURN_META(MRES_SUPERCEDE); // skip real function
 }
 
 void SMExtension::Handler_CHLTVDirector_SetHLTVServer(IHLTVServer* pIHLTVServer)
@@ -832,6 +944,10 @@ bool SMExtension::SDK_OnMetamodLoad(ISmmAPI* ismm, char* error, size_t maxlen, b
 	GET_V_IFACE_CURRENT(GetEngineFactory, networkStringTableContainerServer, INetworkStringTableContainer, INTERFACENAME_NETWORKSTRINGTABLESERVER);
 	GET_V_IFACE_CURRENT(GetEngineFactory, g_pNetSupport, INetSupport, INETSUPPORT_VERSION_STRING);
 
+#if _WIN32
+	GET_V_IFACE_CURRENT(GetEngineFactory, g_pEngineVGui, IEngineVGuiInternal, VENGINE_VGUI_VERSION);
+#endif
+	
 	GET_V_IFACE_CURRENT(GetServerFactory, hltvdirector, IHLTVDirector, INTERFACEVERSION_HLTVDIRECTOR);
 	GET_V_IFACE_CURRENT(GetServerFactory, playerinfomanager, IPlayerInfoManager, INTERFACEVERSION_PLAYERINFOMANAGER);
 	GET_V_IFACE_CURRENT(GetServerFactory, gameents, IServerGameEnts, INTERFACEVERSION_SERVERGAMEENTS);
