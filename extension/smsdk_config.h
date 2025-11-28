@@ -19,6 +19,7 @@
 #define SMEXT_ENABLE_PLAYERHELPERS
 #define SMEXT_ENABLE_GAMECONF
 #define SMEXT_ENABLE_GAMEHELPERS
+#define SMEXT_ENABLE_USERMSGS
 
 #define SMEXT_LINK(name) SDKExtension *g_pExtensionIface = name;
 
